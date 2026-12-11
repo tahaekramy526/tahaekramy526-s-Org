@@ -1,0 +1,648 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'tahaekramy526@gmail.com';
+    }
+
+    function isAccountActive(userId) {
+      return !exists(/databases/$(database)/documents/accountStatuses/$(userId)) ||
+        get(/databases/$(database)/documents/accountStatuses/$(userId)).data.accountStatus == 'active';
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'language', 'theme',
+          'points', 'level', 'aiDataConsent', 'twoFactorEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'role', 'language', 'theme',
+          'timezone', 'points', 'level', 'currentStreak', 'bestStreak',
+          'unlockedBadges', 'aiDataConsent', 'twoFactorEnabled',
+          'notificationSettings', 'prayerSettings', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 65000)) &&
+        data.role == 'user' &&
+        data.language in ['ar', 'en'] &&
+        data.theme in ['light', 'dark'] &&
+        (!('timezone' in data) || (data.timezone is string && data.timezone.size() <= 100)) &&
+        data.points is number && data.points >= 0 && data.points <= 100000000 &&
+        data.level is number && data.level >= 1 && data.level <= 1000 &&
+        (!('currentStreak' in data) || (data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 50000)) &&
+        (!('bestStreak' in data) || (data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 50000)) &&
+        (!('unlockedBadges' in data) || (data.unlockedBadges is list && data.unlockedBadges.size() <= 100 && (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string))) &&
+        data.aiDataConsent is bool &&
+        data.twoFactorEnabled is bool &&
+        (!('notificationSettings' in data) || data.notificationSettings is map) &&
+        (!('prayerSettings' in data) || data.prayerSettings is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserSecurityPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'twoFactorEnabled', 'totpSecret', 'recoveryCodeHashes', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'twoFactorEnabled', 'totpSecret', 'recoveryCodeHashes', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.twoFactorEnabled is bool &&
+        data.totpSecret is string && data.totpSecret.size() <= 128 &&
+        data.recoveryCodeHashes is list && data.recoveryCodeHashes.size() <= 16 &&
+        (data.recoveryCodeHashes.size() == 0 || data.recoveryCodeHashes[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHabit(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'category', 'frequencyType', 'targetValue', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'description', 'icon', 'color', 'category',
+          'frequencyType', 'specificDays', 'weeklyTarget', 'targetValue',
+          'unit', 'reminderTime', 'status', 'currentStreak', 'bestStreak',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('icon' in data) || (data.icon is string && data.icon.size() <= 40)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 20)) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.frequencyType in ['daily', 'specific_days', 'weekly_target'] &&
+        (!('specificDays' in data) || (data.specificDays is list && data.specificDays.size() <= 7 && (data.specificDays.size() == 0 || data.specificDays[0] is number))) &&
+        (!('weeklyTarget' in data) || (data.weeklyTarget is number && data.weeklyTarget >= 1 && data.weeklyTarget <= 7)) &&
+        data.targetValue is number && data.targetValue >= 1 && data.targetValue <= 10000 &&
+        (!('unit' in data) || (data.unit is string && data.unit.size() <= 40)) &&
+        (!('reminderTime' in data) || (data.reminderTime is string && data.reminderTime.size() <= 10)) &&
+        data.status in ['active', 'paused', 'archived'] &&
+        (!('currentStreak' in data) || (data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 50000)) &&
+        (!('bestStreak' in data) || (data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 50000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHabitLog(data, userId) {
+      return data.keys().hasAll(['uid', 'habitId', 'date', 'value', 'targetValue', 'completed', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'habitId', 'date', 'value', 'targetValue', 'completed', 'note', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        isValidId(data.habitId) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.value is number && data.value >= 0 && data.value <= 100000 &&
+        data.targetValue is number && data.targetValue >= 1 && data.targetValue <= 100000 &&
+        data.completed is bool &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHabitCategory(data, userId) {
+      return data.keys().hasAll(['uid', 'nameAr', 'nameEn', 'color', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'nameAr', 'nameEn', 'color', 'icon', 'isDefault', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 60 &&
+        data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 60 &&
+        data.color is string && data.color.size() <= 20 &&
+        (!('icon' in data) || (data.icon is string && data.icon.size() <= 40)) &&
+        (!('isDefault' in data) || data.isDefault is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, userId) {
+      return data.keys().hasAll(['uid', 'title', 'priority', 'completed', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'title', 'description', 'dueDate', 'dueTime', 'priority',
+          'category', 'completed', 'completedAt', 'postponedFrom',
+          'linkedGoalId', 'linkedHabitId', 'milestoneId', 'reminderMinutesBefore',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 10)) &&
+        (!('dueTime' in data) || (data.dueTime is string && data.dueTime.size() <= 10)) &&
+        data.priority in ['high', 'medium', 'low'] &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
+        data.completed is bool &&
+        (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 40)) &&
+        (!('postponedFrom' in data) || (data.postponedFrom is string && data.postponedFrom.size() <= 20)) &&
+        (!('linkedGoalId' in data) || (data.linkedGoalId is string && data.linkedGoalId.size() <= 128)) &&
+        (!('linkedHabitId' in data) || (data.linkedHabitId is string && data.linkedHabitId.size() <= 128)) &&
+        (!('milestoneId' in data) || (data.milestoneId is string && data.milestoneId.size() <= 128)) &&
+        (!('reminderMinutesBefore' in data) || (data.reminderMinutesBefore is number && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 10080)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGoal(data, userId) {
+      return data.keys().hasAll(['uid', 'title', 'horizon', 'status', 'milestones', 'progress', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'title', 'description', 'horizon', 'startDate', 'endDate',
+          'status', 'milestones', 'linkedHabitIds', 'progress', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+        data.horizon in ['short', 'medium', 'long'] &&
+        (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 10)) &&
+        (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 10)) &&
+        data.status in ['active', 'completed', 'paused', 'cancelled'] &&
+        data.milestones is list && data.milestones.size() <= 30 &&
+        (data.milestones.size() == 0 || data.milestones[0] is map) &&
+        (!('linkedHabitIds' in data) || (data.linkedHabitIds is list && data.linkedHabitIds.size() <= 30 && (data.linkedHabitIds.size() == 0 || data.linkedHabitIds[0] is string))) &&
+        data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyReview(data, userId) {
+      return data.keys().hasAll(['uid', 'date', 'rating', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'date', 'rating', 'achievements', 'uncompleted',
+          'obstacles', 'improvements', 'topPriorities', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.rating is number && data.rating >= 1 && data.rating <= 10 &&
+        (!('achievements' in data) || (data.achievements is string && data.achievements.size() <= 2000)) &&
+        (!('uncompleted' in data) || (data.uncompleted is string && data.uncompleted.size() <= 2000)) &&
+        (!('obstacles' in data) || (data.obstacles is string && data.obstacles.size() <= 2000)) &&
+        (!('improvements' in data) || (data.improvements is string && data.improvements.size() <= 2000)) &&
+        (!('topPriorities' in data) || (data.topPriorities is list && data.topPriorities.size() <= 5 && (data.topPriorities.size() == 0 || data.topPriorities[0] is string))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data, userId) {
+      return data.keys().hasAll(['uid', 'title', 'content', 'category', 'pinned', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'title', 'content', 'category', 'pinned', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.content is string && data.content.size() <= 20000 &&
+        data.category is string && data.category.size() <= 60 &&
+        data.pinned is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChallenge(data, userId) {
+      return data.keys().hasAll(['uid', 'title', 'durationDays', 'startDate', 'status', 'completedDates', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'title', 'description', 'durationDays', 'startDate',
+          'status', 'linkedHabitId', 'linkedGoalId', 'completedDates',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 365 &&
+        data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.status in ['active', 'paused', 'completed', 'abandoned'] &&
+        (!('linkedHabitId' in data) || (data.linkedHabitId is string && data.linkedHabitId.size() <= 128)) &&
+        (!('linkedGoalId' in data) || (data.linkedGoalId is string && data.linkedGoalId.size() <= 128)) &&
+        data.completedDates is list && data.completedDates.size() <= 366 &&
+        (data.completedDates.size() == 0 || data.completedDates[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReward(data, userId) {
+      return data.keys().hasAll(['uid', 'title', 'pointsCost', 'redeemedCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'title', 'description', 'pointsCost', 'redeemedCount', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        data.pointsCost is number && data.pointsCost >= 1 && data.pointsCost <= 1000000 &&
+        data.redeemedCount is number && data.redeemedCount >= 0 && data.redeemedCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPointsEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'amount', 'reason', 'sourceType', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'amount', 'reason', 'sourceType', 'sourceId', 'createdAt']) &&
+        data.uid == userId &&
+        data.amount is number && data.amount >= -1000000 && data.amount <= 1000000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200 &&
+        data.sourceType in ['habit', 'task', 'challenge', 'review', 'badge', 'reward_redeem'] &&
+        (!('sourceId' in data) || (data.sourceId is string && data.sourceId.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotificationItem(data, userId) {
+      return data.keys().hasAll(['uid', 'type', 'title', 'body', 'read', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'type', 'title', 'body', 'scheduledFor', 'read', 'snoozedUntil', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.type in ['habit', 'task', 'review', 'sleep', 'prayer', 'system'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() <= 500 &&
+        (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 40)) &&
+        data.read is bool &&
+        (!('snoozedUntil' in data) || (data.snoozedUntil is string && data.snoozedUntil.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPushSubscription(data, userId) {
+      return data.keys().hasAll(['uid', 'endpoint', 'p256dh', 'auth', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'endpoint', 'p256dh', 'auth', 'userAgent', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.endpoint is string && data.endpoint.size() >= 10 && data.endpoint.size() <= 1000 &&
+        data.p256dh is string && data.p256dh.size() >= 10 && data.p256dh.size() <= 300 &&
+        data.auth is string && data.auth.size() >= 5 && data.auth.size() <= 100 &&
+        (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccountStatus(data, userId) {
+      return data.keys().hasAll(['uid', 'accountStatus', 'habitsCount', 'tasksCount', 'goalsCount', 'notesCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'accountLabel', 'accountStatus', 'suspensionReason', 'lastActiveDate', 'habitsCount', 'tasksCount', 'goalsCount', 'notesCount', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        (!('accountLabel' in data) || (data.accountLabel is string && data.accountLabel.size() <= 100)) &&
+        data.accountStatus in ['active', 'suspended'] &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 300)) &&
+        (!('lastActiveDate' in data) || (data.lastActiveDate is string && data.lastActiveDate.size() <= 20)) &&
+        data.habitsCount is number && data.habitsCount >= 0 && data.habitsCount <= 100000 &&
+        data.tasksCount is number && data.tasksCount >= 0 && data.tasksCount <= 100000 &&
+        data.goalsCount is number && data.goalsCount >= 0 && data.goalsCount <= 100000 &&
+        data.notesCount is number && data.notesCount >= 0 && data.notesCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGlobalSettings(data) {
+      return data.keys().hasAll(['maintenanceMode', 'registrationEnabled', 'aiAssistantEnabled', 'updatedAt']) &&
+        data.keys().hasOnly(['maintenanceMode', 'registrationEnabled', 'aiAssistantEnabled', 'announcementAr', 'announcementEn', 'updatedAt']) &&
+        data.maintenanceMode is bool &&
+        data.registrationEnabled is bool &&
+        data.aiAssistantEnabled is bool &&
+        (!('announcementAr' in data) || (data.announcementAr is string && data.announcementAr.size() <= 500)) &&
+        (!('announcementEn' in data) || (data.announcementEn is string && data.announcementEn.size() <= 500)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityLog(data) {
+      return data.keys().hasAll(['uid', 'action', 'severity', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'action', 'targetUid', 'severity', 'details', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128)) &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // User Profiles & Private Data (Owner-Only, Admins Blocked from Personal Data)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) && isAccountActive(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId) && isAccountActive(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoURL', 'language', 'theme', 'timezone',
+          'points', 'level', 'currentStreak', 'bestStreak', 'unlockedBadges',
+          'aiDataConsent', 'twoFactorEnabled', 'notificationSettings', 'prayerSettings', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Isolated 2FA Secrets
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'security' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && docId == 'security' && isOwner(userId) &&
+          isValidUserSecurityPrivate(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && docId == 'security' && isOwner(userId) &&
+          isValidUserSecurityPrivate(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['twoFactorEnabled', 'totpSecret', 'recoveryCodeHashes', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && docId == 'security' && isOwner(userId);
+      }
+
+      // Habits
+      match /habits/{habitId} {
+        allow get: if isValidId(userId) && isValidId(habitId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(habitId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidHabit(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(habitId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidHabit(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'icon', 'color', 'category', 'frequencyType',
+            'specificDays', 'weeklyTarget', 'targetValue', 'unit', 'reminderTime',
+            'status', 'currentStreak', 'bestStreak', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(habitId) && isOwner(userId);
+      }
+
+      // Habit Logs
+      match /habitLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(logId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidHabitLog(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/habits/$(incoming().habitId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(logId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidHabitLog(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().habitId == existing().habitId &&
+          incoming().date == existing().date &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['value', 'targetValue', 'completed', 'note', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+      }
+
+      // Habit Categories
+      match /habitCategories/{categoryId} {
+        allow get: if isValidId(userId) && isValidId(categoryId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(categoryId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidHabitCategory(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(categoryId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidHabitCategory(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['nameAr', 'nameEn', 'color', 'icon', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(categoryId) && isOwner(userId);
+      }
+
+      // Tasks
+      match /tasks/{taskId} {
+        allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(taskId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidTask(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(taskId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidTask(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'dueDate', 'dueTime', 'priority', 'category',
+            'completed', 'completedAt', 'postponedFrom', 'linkedGoalId',
+            'linkedHabitId', 'milestoneId', 'reminderMinutesBefore', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+      }
+
+      // Goals (Terminal state locking on completed/cancelled)
+      match /goals/{goalId} {
+        allow get: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(goalId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidGoal(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(goalId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidGoal(incoming(), userId) &&
+          existing().status in ['active', 'paused'] &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'horizon', 'startDate', 'endDate',
+            'status', 'milestones', 'linkedHabitIds', 'progress', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+      }
+
+      // Daily Reviews
+      match /dailyReviews/{reviewId} {
+        allow get: if isValidId(userId) && isValidId(reviewId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(reviewId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidDailyReview(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(reviewId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidDailyReview(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().date == existing().date &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'rating', 'achievements', 'uncompleted', 'obstacles',
+            'improvements', 'topPriorities', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(reviewId) && isOwner(userId);
+      }
+
+      // Notes
+      match /notes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(noteId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidNote(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(noteId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidNote(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'pinned', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+      }
+
+      // Challenges (Terminal state locking on completed/abandoned)
+      match /challenges/{challengeId} {
+        allow get: if isValidId(userId) && isValidId(challengeId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(challengeId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidChallenge(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(challengeId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidChallenge(incoming(), userId) &&
+          existing().status in ['active', 'paused'] &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'durationDays', 'startDate', 'status',
+            'linkedHabitId', 'linkedGoalId', 'completedDates', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(challengeId) && isOwner(userId);
+      }
+
+      // Personal Rewards
+      match /rewards/{rewardId} {
+        allow get: if isValidId(userId) && isValidId(rewardId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(rewardId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidReward(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(rewardId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidReward(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'pointsCost', 'redeemedCount', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(rewardId) && isOwner(userId);
+      }
+
+      // Points Ledger (Immutable after creation)
+      match /pointsLedger/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(entryId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidPointsEntry(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(notifId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidNotificationItem(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(notifId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidNotificationItem(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'snoozedUntil', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(notifId) && isOwner(userId);
+      }
+
+      // Push Subscriptions
+      match /pushSubscriptions/{subId} {
+        allow get: if isValidId(userId) && isValidId(subId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(subId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidPushSubscription(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(subId) && isOwner(userId) && isAccountActive(userId) &&
+          isValidPushSubscription(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['endpoint', 'p256dh', 'auth', 'userAgent', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(subId) && isOwner(userId);
+      }
+    }
+
+    // Privacy-Safe Account Statuses & Aggregate Counts (Admin Management)
+    match /accountStatuses/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        isValidAccountStatus(incoming(), userId) &&
+        incoming().accountStatus == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidAccountStatus(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && existing().accountStatus == 'active' && incoming().accountStatus == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountLabel', 'lastActiveDate', 'habitsCount', 'tasksCount', 'goalsCount', 'notesCount', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Global Settings (Admin Write, Signed-In Read)
+    match /globalSettings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(settingId) && isAdmin() &&
+        isValidGlobalSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isAdmin() &&
+        isValidGlobalSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'maintenanceMode', 'registrationEnabled', 'aiAssistantEnabled', 'announcementAr', 'announcementEn', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Security & Admin Audit Logs
+    match /securityLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isVerified() &&
+        isValidSecurityLog(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || incoming().severity == 'info');
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Admin Role Registry (Never Client-Writable)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isAdmin();
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

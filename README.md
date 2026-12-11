@@ -1,11 +1,28 @@
-<div align="center">
+# إنجاز (Enjaz) — كل يوم خطوة نحو الأفضل
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+منصة متكاملة لإدارة الحياة الشخصية والإنتاجية، ومتابعة العادات والمهام والأهداف والمراجعة اليومية ومواقيت الصلاة، مع دعم كامل للغتين العربية (RTL) والإنجليزية (LTR) والوضعين الفاتح والداكن وتطبيق الويب التقدمي (PWA).
 
-  <h1>Built with AI Studio</h2>
+## المتطلبات والتهيئة
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+1. **تثبيت الحزم**:
+   ```bash
+   npm install
+   ```
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+2. **متغيرات البيئة (Environment Secrets)**:
+   - `GEMINI_API_KEY`: لتشغيل المساعد الذكي (`/api/ai/assist`) عبر خادم Express الآمن.
+   - `VAPID_PUBLIC_KEY` و `VAPID_PRIVATE_KEY` و `VAPID_SUBJECT` (اختياري): لحفظ مفاتيح إشعارات Web Push بشكل ثابت عبر إعادة التشغيل (في حال عدم ضبطها يولّد الخادم مفاتيح مؤقتة للجلسة الحالية).
 
-</div>
+3. **Firebase Authentication**:
+   - تسجيل الدخول عبر **Google** مفعّل وجاهز مباشرة.
+   - لتفعيل التسجيل بالبريد الإلكتروني وكلمة المرور واستعادة كلمة المرور: افتح **Firebase Console > Authentication > Sign-in method** وفعّل مزود **Email/Password**.
+
+4. **التشغيل والبناء**:
+   - التطوير: `npm run dev`
+   - البناء للإنتاج: `npm run build`
+   - تشغيل الإنتاج: `npm start`
+   - اختبارات القواعد والوظائف الأساسية:
+     ```bash
+     npx eslint firestore.rules
+     npx tsx --test firestore.rules.test.ts src/tests/core.test.ts
+     ```

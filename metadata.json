@@ -1,0 +1,6 @@
+{
+  "name": "إنجاز — Enjaz",
+  "description": "منصة إنجاز لإدارة الحياة الشخصية والإنتاجية ومتابعة العادات والمهام والأهداف — كل يوم خطوة نحو الأفضل.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
